@@ -7,6 +7,8 @@ What the script does, in order:
   2. Downloads CIFAR-10 and splits it into train / validation / test sets.
   3. Builds a Multi-Layer Perceptron (MLP) and a Convolutional Network (CNN).
   4. Trains each network and prints its loss and accuracy after every epoch.
+  5. Saves each trained network to the "models" folder, so it can be loaded
+     later without training again (task1_visualize_cnn.py does that).
 
 Run:  python task1_mlp_vs_cnn.py
 """
@@ -23,7 +25,7 @@ from torchvision import datasets
 # Shared by both networks
 SEED = 0                        # seed of the random generator: same seed = same run
 VAL_SIZE = 5000                 # training images held out for validation (not learned from)
-BATCH_SIZE = 128                # images the network sees before each weight update
+BATCH_SIZE = 100                # images the network sees before each weight update
 
 # MLP
 MLP_HIDDEN_SIZES = [1024, 512]  # neurons in each hidden layer; list length = number of hidden layers
@@ -40,7 +42,7 @@ CNN_CHANNELS = [64, 128, 256, 512]  # filters in each conv layer; list length = 
 CNN_KERNEL_SIZE = 3             # each filter covers KERNEL x KERNEL pixels (use an odd number)
 CNN_FC_SIZE = 256               # neurons in the fully connected hidden layer after the conv layers
 CNN_LEARNING_RATE = 1e-3        # size of each weight update
-CNN_EPOCHS = 390                # full passes over the training set
+CNN_EPOCHS = 400                # full passes over the training set
 # Regularization of the CNN: these fight overfitting, so the network can train
 # for more epochs and still improve on images it did not learn from.
 CNN_AUGMENT = True              # randomly flip and shift every training image, new each epoch
@@ -55,6 +57,9 @@ torch.manual_seed(SEED)
 # Use the GPU when there is one, otherwise the CPU. The same code runs on both.
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print("Running on:", device)
+
+# Folder next to this script where the trained networks are saved.
+MODELS_DIR = Path(__file__).parent / "models"
 
 # =============================================================================
 # 3. Data: download, split into train / validation / test, normalize
@@ -344,6 +349,35 @@ def train_model(name, model, learning_rate, epochs, augment=False, cosine_lr=Fal
     print(f"{name} test accuracy: {test_acc:.3f}")
 
 
+def save_model(model, filename, settings):
+    """Save a trained network to MODELS_DIR / filename.
+
+    The file holds two things:
+      "weights":  every learned number of the network (its state_dict).
+      "settings": the arguments the network was built with, e.g. the list of
+                  hidden sizes. They are needed to rebuild the same architecture
+                  before the weights can be put back into it.
+    """
+    MODELS_DIR.mkdir(exist_ok=True)
+    path = MODELS_DIR / filename
+    torch.save({"settings": settings, "weights": model.state_dict()}, path)
+    print("Saved the trained model to", path)
+
+
+def load_model(model_class, filename):
+    """Load a network saved by save_model, ready to use without training.
+
+    model_class: the class to rebuild, MLP or CNN.
+    Example:     cnn = load_model(CNN, "cnn.pt")
+    Returns the network in evaluation mode (BatchNorm and Dropout behave as in
+    testing), on the same device as the rest of the script.
+    """
+    saved = torch.load(MODELS_DIR / filename, map_location=device, weights_only=True)
+    model = model_class(**saved["settings"])        # same architecture as when it was saved
+    model.load_state_dict(saved["weights"])         # put the learned weights back
+    return model.to(device).eval()
+
+
 # =============================================================================
 # 7. Run: build each network from the hyperparameters above and train it
 # =============================================================================
@@ -351,7 +385,12 @@ if __name__ == "__main__":
     mlp = MLP(MLP_HIDDEN_SIZES, MLP_DROPOUT, MLP_BATCHNORM)
     train_model("MLP", mlp, MLP_LEARNING_RATE, MLP_EPOCHS,
                 augment=MLP_AUGMENT, cosine_lr=MLP_COSINE_LR)
+    # Saved right away, so the MLP is kept even if the long CNN run is stopped.
+    save_model(mlp, "mlp.pt", {"hidden_sizes": MLP_HIDDEN_SIZES, "dropout": MLP_DROPOUT,
+                               "batchnorm": MLP_BATCHNORM})
 
     cnn = CNN(CNN_CHANNELS, CNN_KERNEL_SIZE, CNN_FC_SIZE, CNN_DROPOUT)
     train_model("CNN", cnn, CNN_LEARNING_RATE, CNN_EPOCHS,
                 augment=CNN_AUGMENT, cosine_lr=CNN_COSINE_LR)
+    save_model(cnn, "cnn.pt", {"channels": CNN_CHANNELS, "kernel_size": CNN_KERNEL_SIZE,
+                               "fc_size": CNN_FC_SIZE, "dropout": CNN_DROPOUT})
